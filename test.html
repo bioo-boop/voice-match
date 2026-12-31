@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ko"><meta charset="utf-8"><title>채점 엔진 시험</title>
+<body style="font:15px system-ui;padding:24px"><h1>채점 엔진 시험</h1><pre id="out"></pre>
+<script src="engine.js"></script>
+<script>
+const lines = [];
+let fail = 0;
+const ok = (name, pass, info) => { if (!pass) fail++; lines.push((pass ? '통과 ' : '실패 ') + name + '  ' + info); };
+
+// 1. F0 정확도
+for (const f of [100, 150, 220, 330, 500, 700, 900]) {
+  const e = VM.extract(VM.synth({ f0: () => f, vowels: ['a'] }));
+  const got = 100 * 2 ** (e.medianSt / 12), cents = Math.abs(1200 * Math.log2(got / f));
+  ok('F0 ' + f + 'Hz', cents < 30, got.toFixed(1) + 'Hz, 오차 ' + cents.toFixed(1) + '센트');
+}
+
+// 2. 순서 시험
+const S = VM.SAMPLE, ref = VM.synth(S), R = VM.extract(ref);
+const score = x => VM.compare(R, VM.extract(x));
+const cases = {
+  '같은 음성': ref,
+  '재녹음': VM.synth({ ...S, f0: t => S.f0(t) * 1.03, dur: 1.16, formant: 1.17, seed: 7 }),
+  '흉내': VM.synth({ ...S, f0: t => S.f0(t) * .8, dur: 1.3, formant: 1.03, breath: .06, seed: 9 }),
+  '평소 목소리': VM.synth({ ...S, f0: t => 150 - 20 * t, dur: 1.5, formant: .9, seed: 3 }),
+  '다른 대사': VM.synth({ f0: t => 130 + 15 * Math.sin(9 * t), dur: 2.6, formant: .9, vowels: ['o', 'u', 'e', 'o', 'a'], seed: 5 }),
+};
+let prev = 101;
+for (const [k, x] of Object.entries(cases)) {
+  const r = score(x);
+  // 흉내 내지 않은 두 경우는 톤이 비슷하므로 서로의 순서는 따지지 않고 모두 낮은지만 본다
+  ok(k, k === '평소 목소리' || k === '다른 대사' ? r.total < 40 && r.total < prev + 10 : r.total <= prev, r.total + '점  거리 ' + JSON.stringify(r.distance, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
+  prev = r.total;
+}
+
+// 톤 중심 시험: 속도와 억양이 달라도 톤이 같으면 높고, 속도와 억양이 같아도 톤이 다르면 낮아야 한다
+const slow = score(VM.synth({ ...S, dur: 1.7, seed: 4 })).total;
+const flat = score(VM.synth({ ...S, f0: () => 670, seed: 4 })).total;
+const other = score(VM.synth({ ...S, f0: t => S.f0(t) * .55, formant: .88, breath: .3, seed: 4 })).total;
+ok('느리지만 같은 톤', slow >= 85, slow + '점');
+ok('억양만 평평한 같은 톤', flat >= 80, flat + '점');
+ok('속도와 억양은 같고 톤이 다름', other < 60, other + '점');
+
+// 3. 안정성 시험
+const base = score(cases['흉내']).total;
+const quiet = score(cases['흉내'].map(v => v * .2)).total;
+let s = 11; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647 * 2 - 1;
+const noisy = score(cases['흉내'].map(v => v + rnd() * .006)).total;
+const pad = new Float32Array(cases['흉내'].length + 16000); pad.set(cases['흉내'], 8000);
+const padded = score(pad).total;
+ok('음량 1/5', Math.abs(quiet - base) <= 5, base + ' → ' + quiet);
+ok('약한 잡음', Math.abs(noisy - base) <= 5, base + ' → ' + noisy);
+ok('앞뒤 무음', Math.abs(padded - base) <= 5, base + ' → ' + padded);
+
+// 4. 점수를 내면 안 되는 입력
+ok('무음 거부', !!VM.check(new Float32Array(16000)), '');
+ok('짧은 소리 거부', !!VM.check(VM.synth({ dur: .15 })), '');
+const n = VM.extract(Float32Array.from({ length: 16000 }, () => rnd() * .3));
+ok('잡음은 목소리 아님', n.voicedCount < 8, '유성 프레임 ' + n.voicedCount);
+const t0 = performance.now(); score(VM.synth({ ...S, dur: 8 }));
+lines.push('8초 음성 분석 ' + Math.round(performance.now() - t0) + 'ms');
+document.getElementById('out').textContent = lines.join('\n') + '\n\n실패 ' + fail + '건';
+</script></body></html>
