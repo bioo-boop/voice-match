@@ -2,9 +2,8 @@
 (function () {
   const $ = id => document.getElementById(id);
   const MAX_SEC = 8;
-  const CHARACTER = {
-    name: '찌릿', script: '삐리릿, 짜아!',
-  };
+  const MINE = { id: 'mine', name: '내 목록', lines: [] };
+  let character, line;
   const LABEL = { timbre: '음색', pitch: '음높이', phonation: '발성', prosody: '억양·속도' };
   const MESSAGES = [[95, '거의 똑같아요!'], [85, '놀라울 정도로 비슷해요!'], [70, '꽤 닮았어요!'],
     [50, '조금 더 연습해 보세요!'], [0, '아직 연습이 필요해요!']];
@@ -166,7 +165,8 @@
   }
 
   function showResult(r) {
-    last = { total: r.total, scores: r.scores, message: MESSAGES.find(m => r.total >= m[0])[1] };
+    last = { title: character.name + ' · ' + line.name, total: r.total, scores: r.scores, message: MESSAGES.find(m => r.total >= m[0])[1] };
+    $('what').textContent = last.title;
     $('message').textContent = last.message;
     $('tip').textContent = tip(r);
     $('bars').innerHTML = Object.keys(LABEL).map(k => {
@@ -208,7 +208,8 @@
     };
     text('VOICE MATCH', 130, 48);
     text(last.total + '점', 430, 260, '#5b43c4');
-    text(last.message, 550, 60);
+    text(last.message, 540, 60);
+    text(last.title.length > 22 ? last.title.slice(0, 21) + '…' : last.title, 605, 36, '#6b628a');
     Object.keys(LABEL).forEach((k, i) => {
       const y = 670 + i * 85, v = Math.round(last.scores[k]);
       g.textAlign = 'left'; g.font = '700 38px system-ui, "Malgun Gothic", sans-serif';
@@ -231,7 +232,40 @@
     catch (e) { if (e.name !== 'AbortError') save(); }
   }
 
-  // ---------- 내 파일을 원본으로 ----------
+  // ---------- 캐릭터와 도전 고르기 ----------
+  function button(label, on, click, icon) {
+    const b = document.createElement('button');
+    if (icon) b.innerHTML = `<svg aria-hidden="true"><use href="#c-${icon}"/></svg>`;
+    b.append(label);
+    b.setAttribute('aria-pressed', on);
+    b.onclick = click;
+    return b;
+  }
+  function choose(c, l) {
+    if (rec) return;
+    stopPlay();
+    const x = c === MINE ? l.audio.slice(Math.floor(l.from * VM.SR), Math.floor(l.to * VM.SR)) : VM.voice(c, l);
+    const error = setReference(x, c === MINE ? l.name : l.script);
+    character = c; line = l; mine = null;
+    $('hero').setAttribute('href', '#c-' + c.id);
+    $('tabs').replaceChildren(...[...CHARACTERS, ...(MINE.lines.length ? [MINE] : [])]
+      .map(k => button(k.name, k === c, () => choose(k, k.lines[0]), k.id)));
+    $('lines').replaceChildren(...c.lines.map(k => button(k.name, k === l, () => choose(c, k))));
+    $('wave').getContext('2d').clearRect(0, 0, 640, 120);
+    $('listen').disabled = $('rec').disabled = !!error;
+    if (error) { $('script').textContent = l.name; $('own').open = true; }
+    status(error ? '이 구간은 원본으로 쓸 수 없어요. 아래에서 구간을 바꿔 주세요.' : '버튼을 누르고 따라 해 보세요', error);
+    $('cut').hidden = c !== MINE;
+    if (c === MINE) {
+      loaded = l.audio;
+      $('from').max = $('to').max = l.audio.length / VM.SR;
+      $('from').value = l.from; $('to').value = l.to; $('line').value = l.name;
+      drawCut();
+    }
+    return !error;
+  }
+
+  // ---------- 내 파일 ----------
   function cutRange() { return [+$('from').value, +$('to').value]; }
   function drawCut() {
     const [a, b] = cutRange();
@@ -239,30 +273,30 @@
     drawWave($('refwave'), loaded, a, b);
   }
   $('file').onchange = async e => {
-    const f = e.target.files[0];
-    if (!f) return;
-    loaded = null; $('cut').hidden = true;
-    try {
-      if (f.size > 50e6) return status('50MB보다 작은 파일을 골라 주세요.', true);
-      loaded = await to16k(await audio().decodeAudioData(await f.arrayBuffer()));
-      const d = loaded.length / VM.SR;
-      $('from').max = $('to').max = d;
-      $('from').value = 0; $('to').value = Math.min(d, MAX_SEC);
-      $('cut').hidden = false;
-      drawCut();
-    } catch (err) { status('이 파일은 읽을 수 없어요. mp3, wav, m4a 파일로 해 보세요.', true); }
+    const files = [...e.target.files], added = [], failed = [];
+    if (!files.length) return;
+    status('파일을 읽고 있어요');
+    for (const f of files) {
+      try {
+        if (f.size > 50e6) throw new Error('size');
+        const x = await to16k(await audio().decodeAudioData(await f.arrayBuffer()));
+        added.push({ name: f.name.replace(/\.[^.]+$/, '').slice(0, 40), audio: x, from: 0, to: Math.min(x.length / VM.SR, MAX_SEC) });
+      } catch (err) { failed.push(f.name); }
+    }
+    e.target.value = '';
+    MINE.lines.push(...added);
+    const good = added.length ? choose(MINE, added[0]) : true;
+    if (failed.length) status('읽지 못한 파일: ' + failed.join(', ') + ' (50MB 이하 mp3, wav, m4a로 해 보세요)', true);
+    else if (good) { status(added.length + '개를 불러왔어요. 듣고 따라 해 보세요'); scrollTo(0, 0); }
   };
   $('from').oninput = () => { if (+$('from').value > +$('to').value - .3) $('to').value = +$('from').value + .3; drawCut(); };
   $('to').oninput = () => { if (+$('to').value < +$('from').value + .3) $('from').value = +$('to').value - .3; drawCut(); };
   $('apply').onclick = () => {
     const [a, b] = cutRange();
     if (b - a > MAX_SEC + .01) return status(MAX_SEC + '초 이하로 골라 주세요.', true);
-    const x = loaded.slice(Math.floor(a * VM.SR), Math.floor(b * VM.SR));
-    const error = setReference(x, $('line').value.trim() || '원본을 듣고 따라 해 보세요');
-    if (error) return status(error, true);
-    $('own').open = false;
-    status('원본을 바꿨어요. 듣고 따라 해 보세요');
-    play(x);
+    line.from = a; line.to = b; line.name = $('line').value.trim() || line.name;
+    if (!choose(MINE, line)) return;
+    play(ref);
     scrollTo(0, 0);
   };
 
@@ -273,8 +307,8 @@
   $('save').onclick = save;
   $('share').onclick = share;
   // 페이지를 떠나면 마이크를 끄고 음성을 비운다
-  addEventListener('pagehide', () => { release(); stopPlay(); mine = null; loaded = null; });
+  addEventListener('pagehide', () => { release(); stopPlay(); mine = null; loaded = null; MINE.lines = []; });
   addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 
-  setReference(VM.synth(VM.SAMPLE), CHARACTER.script);
+  choose(CHARACTERS[0], CHARACTERS[0].lines[0]);
 })();

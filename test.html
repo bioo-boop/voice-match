@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ko"><meta charset="utf-8"><title>채점 엔진 시험</title>
 <body style="font:15px system-ui;padding:24px"><h1>채점 엔진 시험</h1><pre id="out"></pre>
-<script src="engine.js"></script>
+<script src="engine.js"></script><script src="characters.js"></script>
 <script>
 const lines = [];
 let fail = 0;
@@ -56,6 +56,12 @@ ok('무음 거부', !!VM.check(new Float32Array(16000)), '');
 ok('짧은 소리 거부', !!VM.check(VM.synth({ dur: .15 })), '');
 const n = VM.extract(Float32Array.from({ length: 16000 }, () => rnd() * .3));
 ok('잡음은 목소리 아님', n.voicedCount < 8, '유성 프레임 ' + n.voicedCount);
+// 5. 도전 과제: 3~5초이고, 비슷한 톤 > 흉내 > 평소 목소리 순이어야 한다
+for (const c of CHARACTERS) for (const l of c.lines) {
+  const R2 = VM.extract(VM.voice(c, l)), go = ch => VM.compare(R2, VM.extract(VM.voice(c, l, ch))).total;
+  const near = go({ pitch: 1.02, slow: 1.15, seed: 5 }), mid = go({ pitch: .85, formant: .93, seed: 6 }), far = go({ pitch: .4, formant: .8, seed: 7 });
+  ok(c.name + ' ' + l.name, l.dur >= 3 && l.dur <= 5 && l.v.length === l.n.length && near >= 85 && near > mid && mid > far && far < 45, [l.dur + '초', near, mid, far].join(' / '));
+}
 const t0 = performance.now(); score(VM.synth({ ...S, dur: 8 }));
 lines.push('8초 음성 분석 ' + Math.round(performance.now() - t0) + 'ms');
 document.getElementById('out').textContent = lines.join('\n') + '\n\n실패 ' + fail + '건';

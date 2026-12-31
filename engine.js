@@ -1,7 +1,7 @@
 // VOICE MATCH 채점 엔진. 입력은 모두 16kHz 모노 Float32Array. 랜덤값을 쓰지 않는다.
 (function () {
   const SR = 16000, HOP = 160, NFFT = 512, YIN_W = 512, TAU_MAX = 200, TAU_MIN = 13;
-  const VERSION = 'dsp-0.2';
+  const VERSION = 'dsp-0.3';
 
   // 톤 중심 비중. 억양과 속도는 거의 반영하지 않는다.
   const WEIGHTS = { timbre: 0.45, pitch: 0.25, phonation: 0.25, prosody: 0.05 };
@@ -234,11 +234,11 @@
       phonation: 2 * Math.abs(A.voicedRatio - B.voicedRatio) + Math.abs(A.hnr - B.hnr) / 10 + Math.abs(A.tilt - B.tilt) / 10,
     };
     const scores = {};
-    let total = 0;
-    for (const k in distance) {
-      scores[k] = toScore(distance[k], CALIBRATION[k]);
-      total += weights[k] * scores[k];
-    }
+    for (const k in distance) scores[k] = toScore(distance[k], CALIBRATION[k]);
+    // 톤 세 항목은 가중 기하평균으로 묶어, 하나가 크게 어긋나면 다른 항목이 메워 주지 못하게 한다
+    const tone = ['timbre', 'pitch', 'phonation'], wt = tone.reduce((a, k) => a + weights[k], 0);
+    const toneScore = Math.exp(tone.reduce((a, k) => a + weights[k] / wt * Math.log(Math.max(scores[k], 5)), 0));
+    const total = wt * toneScore + weights.prosody * scores.prosody;
     return {
       version: VERSION, total: Math.round(total), scores, distance,
       detail: { pitchDiff, durRatio, tiltDiff: B.tilt - A.tilt, hnrDiff: B.hnr - A.hnr },
@@ -246,7 +246,7 @@
   }
 
   // 시험용 합성음. 실제 인물이나 캐릭터의 음성을 쓰지 않는다.
-  function synth({ f0 = t => 400, dur = 1.2, formant = 1, breath = 0.02, vowels = ['a', 'i'], seed = 1 }) {
+  function synth({ f0 = t => 400, dur = 1.2, formant = 1, breath = 0.02, vowels = ['a', 'i'], seed = 1, syllables = false }) {
     const F = { a: [850, 1400, 2900], i: [320, 2500, 3200], u: [350, 1000, 2600], e: [550, 2000, 2800], o: [500, 900, 2700] };
     const n = Math.floor(dur * SR), src = new Float32Array(n), out = new Float32Array(n);
     let ph = 0, s = seed;
@@ -273,6 +273,10 @@
     let pk = 0;
     for (let i = 0; i < n; i++) {
       out[i] *= Math.min(1, i / 480, (n - i) / 960);
+      if (syllables) { // 음절 사이를 살짝 끊는다
+        const p = i / n * vowels.length % 1;
+        out[i] *= 0.15 + 0.85 * Math.min(1, p / 0.12, (1 - p) / 0.2);
+      }
       pk = Math.max(pk, Math.abs(out[i]));
     }
     return out.map(v => v / pk * 0.6);
@@ -280,5 +284,17 @@
 
   const SAMPLE = { f0: t => 430 + 330 * Math.sin(Math.PI * Math.min(1, t * 1.15)), dur: 1.1, formant: 1.15, vowels: ['i', 'i', 'a'] };
 
-  window.VM = { SR, VERSION, WEIGHTS, extract, check, compare, synth, trim, SAMPLE };
+  // characters.js의 도전 과제를 소리로 만든다. change로 시험용 변형을 줄 수 있다.
+  function voice(character, line, change = {}) {
+    const { formant, breath, tremble = 0 } = character.voice, N = line.n.length;
+    const f0 = t => {
+      const p = t * N, a = Math.min(N - 1, Math.floor(p)), b = Math.min(N - 1, a + 1);
+      const mix = Math.max(0, (p - a - 0.75) / 0.25);
+      return (line.n[a] * (1 - mix) + line.n[b] * mix) * (1 + tremble * Math.sin(2 * Math.PI * 6 * t * line.dur)) * (change.pitch || 1);
+    };
+    return synth({ f0, dur: line.dur * (change.slow || 1), formant: formant * (change.formant || 1),
+      breath: change.breath || breath, vowels: line.v.split(''), seed: change.seed || 1, syllables: true });
+  }
+
+  window.VM = { voice, SR, VERSION, WEIGHTS, extract, check, compare, synth, trim, SAMPLE };
 })();

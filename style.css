@@ -36,3 +36,11 @@ label { display: block; margin-top: 8px; font-size: 14px; }
 .bar em { font-style: normal; text-align: right; }
 .tip { background: #fff; border-radius: 16px; padding: 12px 16px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.defs { position: absolute; }
+.tabs, .lines { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.tabs button { padding: 4px 14px 4px 6px; background: #fff; display: flex; align-items: center; gap: 4px; }
+.tabs svg { width: 36px; height: 32px; }
+.lines button { min-height: 44px; padding: 0 16px; font-size: 15px; background: #fff; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs [aria-pressed=true], .lines [aria-pressed=true] { background: #5b43c4; color: #fff; }
+.hero { height: 130px; margin: 12px auto 8px; }
+.what { margin: 8px 0 0; font-weight: 700; overflow-wrap: anywhere; }
